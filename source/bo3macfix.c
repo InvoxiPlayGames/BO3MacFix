@@ -180,33 +180,23 @@ install_hook_name(Live_SystemInfo, bool, int controllerIndex, int info, char *ou
     return r;
 }
 
-// Rejects instant messages from users who aren't friends if friends only is enabled.
+// Under friends only, P2P traffic and instant messages are limited to friends and ourselves.
+static bool is_peer_allowed(uint64_t id) {
+    return !friends_only || (id != 0 && (id == steam_id().id || steam_friends_with_user(id)));
+}
+
+// Rejects malformed instant messages, and under friends only those of users who aren't friends.
+// Guests and gameservers have no user SteamID, so they can't be friends and are let through.
 install_hook_name(dwInstantDispatchMessage, bool, uint64_t userId, int controllerIndex, uint8_t *data, int datalen) {
-    if (friends_only) {
-        if (!steam_friends_with_user(userId) && // user isn't a friend
-            userId != steam_id().id && // user isn't ourselves
-            (userId >> 32) == 0x01100001) { // user is a steamid, not a guest or gameserver
+    if ((userId >> 32) == 0x01100001 && !is_peer_allowed(userId)) {
 #ifdef MACFIX_DEBUG
-            printf("Rejecting instant message from %016llx due to friendsonly\n", userId);
-#endif
-            return true;
-        }
-    }
-    if (datalen <= 2 || datalen >= 2050) {
-#ifdef MACFIX_DEBUG
-        printf("Rejecting instant message from %016llx since its size is invalid\n", userId);
+        printf("Rejecting instant message from %016llx due to friendsonly\n", userId);
 #endif
         return true;
     }
-    if (data[0] != 0x31) {
+    if (t7_drop_message(data, datalen)) {
 #ifdef MACFIX_DEBUG
-        printf("Rejecting instant message from %016llx since it's invalid (1)\n", userId);
-#endif
-        return true;
-    }
-    if (data[1] == 0x65 || data[1] == 0x6D) {
-#ifdef MACFIX_DEBUG
-        printf("Rejecting instant message from %016llx since it's invalid (2)\n", userId);
+        printf("Rejecting instant message from %016llx since it's invalid\n", userId);
 #endif
         return true;
     }
@@ -524,29 +514,27 @@ static bool (*orig_SendP2PPacket)(void *, uint64_t, const void *, uint32_t, int,
 static bool (*orig_ReadP2PPacket)(void *, void *, uint32_t, uint32_t *, uint64_t *, int);
 static bool (*orig_AcceptP2PSessionWithUser)(void *, uint64_t);
 
-static bool is_p2p_peer_allowed(uint64_t id) {
-    return !friends_only || (id != 0 && (id == steam_id().id || steam_friends_with_user(id)));
-}
-
 static bool ISteamNetworking_SendP2PPacket(void *net, uint64_t id, const void *data, uint32_t size, int type, int channel) {
-    return is_p2p_peer_allowed(id) && orig_SendP2PPacket(net, id, data, size, type, channel);
+    return is_peer_allowed(id) && orig_SendP2PPacket(net, id, data, size, type, channel);
 }
 
 static bool ISteamNetworking_AcceptP2PSessionWithUser(void *net, uint64_t id) {
-    return is_p2p_peer_allowed(id) && orig_AcceptP2PSessionWithUser(net, id);
+    return is_peer_allowed(id) && orig_AcceptP2PSessionWithUser(net, id);
 }
 
+// Skips over rejected packets, so they don't hide the ones queued behind them.
 static bool ISteamNetworking_ReadP2PPacket(void *net, void *dest, uint32_t dest_size, uint32_t *size, uint64_t *remote, int channel) {
-    if (!orig_ReadP2PPacket(net, dest, dest_size, size, remote, channel))
-        return false;
-    if (size == NULL || *size > dest_size || (*size != 0 && dest == NULL))
-        return false;
-    bool from_friend = friends_only && remote != NULL && steam_friends_with_user(*remote);
-    if (!t7_drop_packet(dest, *size, friends_only, from_friend))
-        return true;
+    while (orig_ReadP2PPacket(net, dest, dest_size, size, remote, channel)) {
+        if (size == NULL || *size > dest_size || (*size != 0 && dest == NULL))
+            return false;
+        uint64_t sender = remote != NULL ? *remote : 0;
+        t7_verdict verdict = t7_check_packet(dest, *size);
+        if (verdict == T7_PACKET_PASS || (verdict == T7_PACKET_PASS_IF_TRUSTED && is_peer_allowed(sender)))
+            return true;
 #ifdef MACFIX_DEBUG
-    printf("Rejecting P2P packet from %016llx\n", remote != NULL ? *remote : 0);
+        printf("Rejecting P2P packet from %016llx\n", sender);
 #endif
+    }
     return false;
 }
 

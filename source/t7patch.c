@@ -11,17 +11,27 @@ enum {
     PACKET_CBUF_ALT = 109,
 };
 
-bool t7_drop_packet(const uint8_t *data, uint32_t size, bool friends_only, bool from_friend) {
+// an instant message is '1', its type and at least one byte of payload
+#define MESSAGE_MIN_SIZE 3
+#define MESSAGE_MAX_SIZE 2049
+
+t7_verdict t7_check_packet(const uint8_t *data, uint32_t size) {
     if (size <= PACKET_TYPE_OFFSET)
-        return false;
+        return T7_PACKET_PASS;
     switch (data[PACKET_TYPE_OFFSET]) {
         case PACKET_INFO_REQUEST:
-            return friends_only && !from_friend;
+            return T7_PACKET_PASS_IF_TRUSTED;
         case PACKET_CBUF:
         case PACKET_JOIN_REQUEST:
         case PACKET_CBUF_ALT:
-            return true;
+            return T7_PACKET_DROP;
         default:
-            return false;
+            return T7_PACKET_PASS;
     }
+}
+
+bool t7_drop_message(const uint8_t *data, int size) {
+    if (size < MESSAGE_MIN_SIZE || size > MESSAGE_MAX_SIZE)
+        return true;
+    return data[0] != '1' || data[1] == PACKET_CBUF || data[1] == PACKET_CBUF_ALT;
 }

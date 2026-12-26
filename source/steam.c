@@ -36,13 +36,10 @@ static time_t lastFriendsRefresh;
 // overwrites in place, so a lookup on another thread never sees an emptied cache
 void steam_friends_refresh_cache() {
     int friendCount = isteamfriends.GetFriendCount(ctx->m_pSteamFriends, 0x04); // k_EFriendFlagImmediate
-    if (friendCount > MAX_FRIENDS_COUNT)
-        friendCount = MAX_FRIENDS_COUNT;
-    if (friendCount < 0)
-        friendCount = 0;
-    for (int i = 0; i < friendCount; i++)
+    int i;
+    for (i = 0; i < friendCount && i < MAX_FRIENDS_COUNT; i++)
         friendsCache[i] = isteamfriends.GetFriendByIndex(ctx->m_pSteamFriends, i, 0x04);
-    numFriendsInCache = friendCount;
+    numFriendsInCache = i;
     lastFriendsRefresh = time(NULL);
     printf("populated friends cache with %i users\n", numFriendsInCache);
 }

@@ -44,7 +44,7 @@ two, along with using updated scripts and assets from the Windows version.
 
 ### Protections from T7Patch
 
-Based on [T7Patch](https://github.com/shiversoftdev/t7patch):
+Based on [T7Patch](https://github.com/Scroptss/T7Patch-src), which continues [shiversoftdev's t7patch](https://github.com/shiversoftdev/t7patch):
 
 * Steam P2P packets which run commands or request to join are dropped, as are badly sized instant messages.
 * With `--friendsonly`, P2P sessions and info requests are limited to Steam friends.
