@@ -24,6 +24,7 @@
 #include "utilities.h"
 #include "offsets.h"
 #include "steam.h"
+#include "t7patch.h"
 
 #include "versioninfo.h"
 
@@ -191,19 +192,23 @@ install_hook_name(dwInstantDispatchMessage, bool, uint64_t userId, int controlle
             return true;
         }
     }
-    if (datalen >= 2) {
-        if (data[0] != 0x31) {
+    if (datalen <= 2 || datalen >= 2050) {
 #ifdef MACFIX_DEBUG
-            printf("Rejecting instant message from %016llx since it's invalid (1)\n", userId);
+        printf("Rejecting instant message from %016llx since its size is invalid\n", userId);
 #endif
-            return true;
-        }
-        if (data[1] == 0x65 || data[1] == 0x6D) {
+        return true;
+    }
+    if (data[0] != 0x31) {
 #ifdef MACFIX_DEBUG
-            printf("Rejecting instant message from %016llx since it's invalid (2)\n", userId);
+        printf("Rejecting instant message from %016llx since it's invalid (1)\n", userId);
 #endif
-            return true;
-        }
+        return true;
+    }
+    if (data[1] == 0x65 || data[1] == 0x6D) {
+#ifdef MACFIX_DEBUG
+        printf("Rejecting instant message from %016llx since it's invalid (2)\n", userId);
+#endif
+        return true;
     }
 #ifdef MACFIX_DEBUG
     printf("Dispatching instant message from %016llx\n", userId);
@@ -508,6 +513,63 @@ const char *ISteamFriends_GetPersonaName(void *interface) {
     return steam_name();
 }
 
+// slots of the ISteamNetworking vtable, in the order of the Steamworks SDK header
+enum {
+    STEAMNET_SendP2PPacket = 0,
+    STEAMNET_ReadP2PPacket = 2,
+    STEAMNET_AcceptP2PSessionWithUser = 3,
+};
+
+static bool (*orig_SendP2PPacket)(void *, uint64_t, const void *, uint32_t, int, int);
+static bool (*orig_ReadP2PPacket)(void *, void *, uint32_t, uint32_t *, uint64_t *, int);
+static bool (*orig_AcceptP2PSessionWithUser)(void *, uint64_t);
+
+static bool is_p2p_peer_allowed(uint64_t id) {
+    return !friends_only || (id != 0 && (id == steam_id().id || steam_friends_with_user(id)));
+}
+
+static bool ISteamNetworking_SendP2PPacket(void *net, uint64_t id, const void *data, uint32_t size, int type, int channel) {
+    return is_p2p_peer_allowed(id) && orig_SendP2PPacket(net, id, data, size, type, channel);
+}
+
+static bool ISteamNetworking_AcceptP2PSessionWithUser(void *net, uint64_t id) {
+    return is_p2p_peer_allowed(id) && orig_AcceptP2PSessionWithUser(net, id);
+}
+
+static bool ISteamNetworking_ReadP2PPacket(void *net, void *dest, uint32_t dest_size, uint32_t *size, uint64_t *remote, int channel) {
+    if (!orig_ReadP2PPacket(net, dest, dest_size, size, remote, channel))
+        return false;
+    if (size == NULL || *size > dest_size || (*size != 0 && dest == NULL))
+        return false;
+    bool from_friend = friends_only && remote != NULL && steam_friends_with_user(*remote);
+    if (!t7_drop_packet(dest, *size, friends_only, from_friend))
+        return true;
+#ifdef MACFIX_DEBUG
+    printf("Rejecting P2P packet from %016llx\n", remote != NULL ? *remote : 0);
+#endif
+    return false;
+}
+
+// remembers the original only the first time, so a second call doesn't chain the hook onto itself
+static void hook_vtable_slot(void **slot, void *replacement, void **original) {
+    if (*slot == replacement)
+        return;
+    *original = *slot;
+    replace_vtable_entry(slot, replacement);
+}
+
+static void install_p2p_hooks(void *networking) {
+    if (networking == NULL) {
+        printf("no ISteamNetworking, P2P packets are not filtered\n");
+        return;
+    }
+    void **vtable = *(void ***)networking;
+    hook_vtable_slot(&vtable[STEAMNET_SendP2PPacket], ISteamNetworking_SendP2PPacket, (void **)&orig_SendP2PPacket);
+    hook_vtable_slot(&vtable[STEAMNET_ReadP2PPacket], ISteamNetworking_ReadP2PPacket, (void **)&orig_ReadP2PPacket);
+    hook_vtable_slot(&vtable[STEAMNET_AcceptP2PSessionWithUser], ISteamNetworking_AcceptP2PSessionWithUser, (void **)&orig_AcceptP2PSessionWithUser);
+    printf("filtering Steam P2P packets\n");
+}
+
 install_hook_name(CSteamAPIContext_Init, bool, CSteamAPIContext *ctx) {
     bool r = orig_CSteamAPIContext_Init(ctx);
     if (r == true) {
@@ -515,6 +577,7 @@ install_hook_name(CSteamAPIContext_Init, bool, CSteamAPIContext *ctx) {
         // populate our caches
         steam_friends_refresh_cache();
         steam_dlc_refresh_cache();
+        install_p2p_hooks(ctx->m_pSteamNetworking);
         // replace ISteamApps DLC to use cached versions
         replace_vtable_entry(&(*ctx->m_pSteamApps)->BIsSubscribedApp, ISteamApps_BIsSubscribedApp);
         replace_vtable_entry(&(*ctx->m_pSteamApps)->BIsDlcInstalled, ISteamApps_BIsDlcInstalled);

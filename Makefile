@@ -17,12 +17,16 @@ LDFLAGS = -shared -Wl,-undefined -Wl,dynamic_lookup -Llib -ldobby
 
 FRAMEWORKS = -framework CoreFoundation -framework IOKit
 
-SOURCES = source/bo3macfix.c source/bo3macnative.m source/utilities.c source/steam.c source/exports.c
+SOURCES = source/bo3macfix.c source/bo3macnative.m source/utilities.c source/steam.c source/exports.c source/t7patch.c
 
 all: $(TARGET)
 
 $(TARGET): $(SOURCES)
 	$(CC) $(CFLAGS) $(FRAMEWORKS) $(DEFINES) $(LDFLAGS) -o $@ $(SOURCES)
 
+test:
+	$(CLANG) -Wall -Wextra -g -fsanitize=address,undefined -o t7patch_test tests/t7patch_test.c source/t7patch.c
+	./t7patch_test
+
 clean:
-	rm -f -- $(TARGET)
+	rm -rf -- $(TARGET) t7patch_test t7patch_test.dSYM

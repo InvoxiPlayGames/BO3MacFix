@@ -41,3 +41,10 @@ is fixed here by removing one of the HTTP headers the game manually sets and let
 
 Version numbers are spoofed when signing in to match the Windows version's to enable matchmaking between the
 two, along with using updated scripts and assets from the Windows version.
+
+### Protections from T7Patch
+
+Based on [T7Patch](https://github.com/shiversoftdev/t7patch):
+
+* Steam P2P packets which run commands or request to join are dropped, as are badly sized instant messages.
+* With `--friendsonly`, P2P sessions and info requests are limited to Steam friends.

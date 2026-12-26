@@ -1,6 +1,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdbool.h>
+#include <time.h>
 #include "steam.h"
 
 static CSteamAPIContext *ctx = NULL;
@@ -29,24 +30,39 @@ const char *steam_name() { return originalName; }
 static CSteamID friendsCache[MAX_FRIENDS_COUNT];
 static int numFriendsInCache;
 
+#define FRIENDS_REFRESH_SECONDS 30
+static time_t lastFriendsRefresh;
+
+// overwrites in place, so a lookup on another thread never sees an emptied cache
 void steam_friends_refresh_cache() {
-    memset(friendsCache, 0, sizeof(friendsCache));
-    numFriendsInCache = 0;
     int friendCount = isteamfriends.GetFriendCount(ctx->m_pSteamFriends, 0x04); // k_EFriendFlagImmediate
-    for (int i = 0; i < friendCount && i < MAX_FRIENDS_COUNT; i++) {
-        CSteamID friend = isteamfriends.GetFriendByIndex(ctx->m_pSteamFriends, i, 0x04);
-        friendsCache[i] = friend;
-        numFriendsInCache++;
-    }
+    if (friendCount > MAX_FRIENDS_COUNT)
+        friendCount = MAX_FRIENDS_COUNT;
+    if (friendCount < 0)
+        friendCount = 0;
+    for (int i = 0; i < friendCount; i++)
+        friendsCache[i] = isteamfriends.GetFriendByIndex(ctx->m_pSteamFriends, i, 0x04);
+    numFriendsInCache = friendCount;
+    lastFriendsRefresh = time(NULL);
     printf("populated friends cache with %i users\n", numFriendsInCache);
 }
 
-bool steam_friends_with_user(uint64_t id) {
+static bool is_cached_friend(uint64_t id) {
     for (int i = 0; i < numFriendsInCache; i++) {
         if (id == friendsCache[i].id)
             return true;
     }
     return false;
+}
+
+// a miss refreshes the cache now and then, to pick up friends added while the game runs
+bool steam_friends_with_user(uint64_t id) {
+    if (is_cached_friend(id))
+        return true;
+    if (time(NULL) - lastFriendsRefresh < FRIENDS_REFRESH_SECONDS)
+        return false;
+    steam_friends_refresh_cache();
+    return is_cached_friend(id);
 }
 
 // there's like 26 dlc but what if they came back!!!1
