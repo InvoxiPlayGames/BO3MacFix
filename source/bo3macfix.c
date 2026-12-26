@@ -522,19 +522,18 @@ static bool ISteamNetworking_AcceptP2PSessionWithUser(void *net, uint64_t id) {
     return is_peer_allowed(id) && orig_AcceptP2PSessionWithUser(net, id);
 }
 
-// Skips over rejected packets, so they don't hide the ones queued behind them.
 static bool ISteamNetworking_ReadP2PPacket(void *net, void *dest, uint32_t dest_size, uint32_t *size, uint64_t *remote, int channel) {
-    while (orig_ReadP2PPacket(net, dest, dest_size, size, remote, channel)) {
-        if (size == NULL || *size > dest_size || (*size != 0 && dest == NULL))
-            return false;
-        uint64_t sender = remote != NULL ? *remote : 0;
-        t7_verdict verdict = t7_check_packet(dest, *size);
-        if (verdict == T7_PACKET_PASS || (verdict == T7_PACKET_PASS_IF_TRUSTED && is_peer_allowed(sender)))
-            return true;
+    if (!orig_ReadP2PPacket(net, dest, dest_size, size, remote, channel))
+        return false;
+    if (size == NULL || *size > dest_size || (*size != 0 && dest == NULL))
+        return false;
+    uint64_t sender = remote != NULL ? *remote : 0;
+    t7_verdict verdict = t7_check_packet(dest, *size);
+    if (verdict == T7_PACKET_PASS || (verdict == T7_PACKET_PASS_IF_TRUSTED && is_peer_allowed(sender)))
+        return true;
 #ifdef MACFIX_DEBUG
-        printf("Rejecting P2P packet from %016llx\n", sender);
+    printf("Rejecting P2P packet from %016llx\n", sender);
 #endif
-    }
     return false;
 }
 
