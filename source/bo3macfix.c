@@ -120,7 +120,7 @@ install_hook_name(LobbyMsgRW_PrepReadMsg, bool, void *msg) {
 }
 install_hook_name(LobbyMsgRW_PrepWriteMsg, bool, void *lobbyMsg, uint8_t *data, int length, int msgType) {
     bool orig = orig_LobbyMsgRW_PrepWriteMsg(lobbyMsg, data, length, msgType);
-    if (orig && network_password != 0) {
+    if (orig && network_password != 0 && ZBR_PREFIX_BYTE != 0) {
         MSG_WriteByte(lobbyMsg, ZBR_PREFIX_BYTE);
         MSG_WriteByte(lobbyMsg, ZBR_PREFIX_BYTE2);
     }
